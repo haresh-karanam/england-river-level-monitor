@@ -48,6 +48,19 @@ Hemingford's feed request succeeded, but the latest reading was almost five hour
 
 For an interview, try running the sample and then the live fetch. Explain why the timestamp in the HTTP response does not prove a gauge has reported recently, and why the gauge and timestamp form the SQLite key. The cache is local; this repo does not host a dashboard or schedule network requests. Avoid polling faster than the source's measurement cadence.
 
+## Check for gaps in the feed
+
+```sh
+python coverage_report.py --hours 24
+python coverage_report.py --hours 24 --db riverwatch.db
+```
+
+The first command uses the recorded sample and its capture time. The second reads an existing SQLite cache without changing it or making a network request. Both print JSON with observed and missing quarter-hour slots per gauge, plus contiguous missing intervals and whether each interval reaches the latest slot. The window ends on the most recent UTC quarter-hour at or before the report time. An observation at an unexpected time is counted separately rather than rounded into a slot.
+
+In the recorded 24-hour window, Kings Mill had 95 of 96 slots and Hemingford had 77 of 96. Hemingford's missing slots formed a single tail from 21:15 UTC on 24 December to 01:45 UTC on 25 December, inclusive. A missing slot means the reading was absent when checked; the source can publish readings in batches, so this is not proof of a sensor outage or a flood warning. If your cache is new or covers less time than the report window, missing slots can also mean the cache has not collected that period.
+
+Coverage update verified by the assistant on 26 December 2026 (Linux, Python 3.10.12): 21 offline tests, including six for the report.
+
 ## Data and verification
 
 This uses Environment Agency flood and river level data from the real-time data API (Beta), under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). See the [official API reference](https://environment.data.gov.uk/flood-monitoring/doc/reference) for measure definitions, update frequency and data limitations. The [recorded snapshot](sample/ea-river-stage.json) is real public data, not simulated. Tests that exercise edge cases use artificial inputs and run offline.
