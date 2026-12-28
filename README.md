@@ -50,6 +50,23 @@ Hemingford's feed request succeeded, but the latest reading was almost five hour
 
 For an interview, try running the sample and then the live fetch. Explain why the timestamp in the HTTP response does not prove a gauge has reported recently, and why the gauge and timestamp form the SQLite key. The cache is local; this repo does not host a dashboard or schedule network requests. Avoid polling faster than the source's measurement cadence.
 
+## How the level compares with the station's range
+
+A height on its own says little: 0.2 m is low for one gauge and high for another. Each Environment Agency station publishes a stage scale for its measure, including the range it usually sits in and the highest value on record. The project stores that scale next to the readings and reports where the latest reading falls.
+
+| Gauge | Latest (UTC) | Stage (mASD) | Published typical range | Position | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| Kings Mill | 28 Dec 14:15 | 1.428 | 1.631 to 2.400 | -26% | below typical range |
+| Oxford Botanical Gardens | 28 Dec 14:15 | 4.741 | 4.800 to 6.190 | -4% | below typical range |
+| Bourton Dickler | 28 Dec 14:00 | 0.181 | 0.068 to 0.420 | 32% | within typical range |
+| Hemingford | 28 Dec 13:00 | 0.204 | 0.141 to 0.320 | 35% | within typical range |
+
+Position is where the reading sits inside the band, as a percentage; it goes below 0 or above 100 when the level is outside. The dashboard shades the band behind the line, and both the dashboard table and `GET /gauges` carry the status. The API also returns `max_on_record_masd` with the date the agency publishes for it, for example 2.785 m at Kings Mill on 27 November 2024.
+
+Two cautions. A published typical range is a description of a station's usual conditions, not a flood warning threshold, and this project does not know the agency's warning levels. The ranges are also specific to each gauge and its datum, so they cannot be used to rank one river against another. Where a station publishes no scale, or the scale cannot be read, the reading still appears with `range_status` of `no published range` and the last good scale is kept rather than overwritten by a failed fetch.
+
+The scale is fetched from each station's own record alongside the readings, so a refresh now makes eight requests instead of four: one set of readings and one station record per gauge. The committed [scale capture](sample/ea-stage-scales.json) is real published data taken at **14:45:25 UTC on 28 December 2026**, separate from the 25 December reading sample, and each entry names the station URL it came from.
+
 ## Check for gaps in the feed
 
 ```sh
@@ -77,7 +94,7 @@ python -m uvicorn api:app --reload        # then serve it
 | Endpoint | What it returns |
 | --- | --- |
 | `GET /health` | whether the cache can serve data, and how many gauges are configured |
-| `GET /gauges` | latest reading, age, data status and last feed result for every gauge |
+| `GET /gauges` | latest reading, age, data status, last feed result and the published range for every gauge |
 | `GET /gauges/{reference}` | the same for one gauge, e.g. `1491TH` |
 | `GET /gauges/{reference}/readings?hours=24` | stored readings in the window, oldest first, in ISO UTC |
 | `GET /gauges/{reference}/coverage?hours=24` | missing 15-minute slots for one gauge |
@@ -107,4 +124,4 @@ The cache file was byte-identical before and after those requests. This repo doe
 
 This uses Environment Agency flood and river level data from the real-time data API (Beta), under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/). See the [official API reference](https://environment.data.gov.uk/flood-monitoring/doc/reference) for measure definitions, update frequency and data limitations. The [recorded snapshot](sample/ea-river-stage.json) is real public data, not simulated. Tests that exercise edge cases use artificial inputs and run offline.
 
-Built with AI assistance for a data portfolio. The assistant verified the live source fetch, the bundled sample, the dashboard and 15 offline tests on Linux with Python 3.10.12 on 25 December 2026, and the HTTP service with 31 offline tests on 27 December 2026. No Mac run.
+Built with AI assistance for a data portfolio. The assistant verified the live source fetch, the bundled sample, the dashboard and 15 offline tests on Linux with Python 3.10.12 on 25 December 2026, the HTTP service with 31 offline tests on 27 December 2026, and the published stage ranges with 45 offline tests on 28 December 2026. No Mac run.
