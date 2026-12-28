@@ -1,0 +1,49 @@
+{
+  "captured_at": "2026-12-28T14:45:25Z",
+  "stations": {
+    "1491TH-level-stage-i-15_min-mASD": {
+      "source": "https://environment.data.gov.uk/flood-monitoring/id/stations/1491TH",
+      "scale": {
+        "typical_low": 1.631,
+        "typical_high": 2.4,
+        "scale_max": 4.0,
+        "datum": 54.0,
+        "max_on_record": 2.785,
+        "max_on_record_at": "2024-11-27T01:30:00"
+      }
+    },
+    "1490TH-level-stage-i-15_min-mASD": {
+      "source": "https://environment.data.gov.uk/flood-monitoring/id/stations/1490TH",
+      "scale": {
+        "typical_low": 4.8,
+        "typical_high": 6.19,
+        "scale_max": null,
+        "datum": 50.0,
+        "max_on_record": 6.18,
+        "max_on_record_at": "2012-11-28T09:00:00"
+      }
+    },
+    "1029TH-level-stage-i-15_min-mASD": {
+      "source": "https://environment.data.gov.uk/flood-monitoring/id/stations/1029TH",
+      "scale": {
+        "typical_low": 0.068,
+        "typical_high": 0.42,
+        "scale_max": 3.0,
+        "datum": 123.85,
+        "max_on_record": 0.82,
+        "max_on_record_at": "2007-07-20T20:00:00"
+      }
+    },
+    "E21136-level-stage-i-15_min-mASD": {
+      "source": "https://environment.data.gov.uk/flood-monitoring/id/stations/E21136",
+      "scale": {
+        "typical_low": 0.141,
+        "typical_high": 0.32,
+        "scale_max": 2.0,
+        "datum": 6.3,
+        "max_on_record": 1.212,
+        "max_on_record_at": "2012-12-24T12:45:00"
+      }
+    }
+  }
+}
