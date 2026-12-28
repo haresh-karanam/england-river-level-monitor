@@ -34,6 +34,10 @@ class Gauge:
     def source(self):
         return f'{ROOT}/id/measures/{self.measure}/readings?_sorted&_limit=192'
 
+    @property
+    def station(self):
+        return f'{ROOT}/id/stations/{self.reference}'
+
 
 GAUGES = (
     Gauge('1491TH', 'Kings Mill', 'River Cherwell'),
@@ -104,6 +108,11 @@ def connection(path):
             measure TEXT PRIMARY KEY, checked_at TEXT NOT NULL,
             result TEXT NOT NULL, accepted INTEGER NOT NULL, skipped INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS station_scales (
+            measure TEXT PRIMARY KEY, checked_at TEXT NOT NULL, result TEXT NOT NULL,
+            typical_low REAL, typical_high REAL, scale_max REAL, datum REAL,
+            max_on_record REAL, max_on_record_at TEXT
+        );
     ''')
     return db
 
@@ -118,24 +127,119 @@ def store(db, gauge, rows, skipped, checked_at, result='ok'):
                (gauge.measure, iso(checked_at), result, len(rows), skipped))
 
 
+def parse_scale(payload, gauge):
+    """Read a station's published stage scale, in the same mASD units as its readings."""
+    items = payload.get('items') if isinstance(payload, dict) else None
+    if not isinstance(items, dict):
+        raise ValueError('station response has no item')
+    if items.get('stationReference') != gauge.reference:
+        raise ValueError('station reference does not match the gauge')
+    published = items.get('measures')
+    published = [published] if isinstance(published, dict) else (published or [])
+    links = [m.get('@id', '') if isinstance(m, dict) else str(m) for m in published]
+    if not any(str(link).endswith(f'/measures/{gauge.measure}') for link in links):
+        raise ValueError('station does not publish this measure')
+    scale = items.get('stageScale')
+    if not isinstance(scale, dict):
+        raise ValueError('station has no published stage scale')
+
+    def number(key, required=True):
+        value = scale.get(key)
+        if value is None and not required:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f'invalid {key}')
+        return float(value)
+
+    low, high = number('typicalRangeLow'), number('typicalRangeHigh')
+    if low >= high:
+        raise ValueError('typical range is inverted')
+    record = scale.get('maxOnRecord')
+    record = record if isinstance(record, dict) else {}
+    value = record.get('value')
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        record_value = record_time = None
+    else:
+        record_value = float(value)
+        stamp = record.get('dateTime')
+        record_time = stamp if isinstance(stamp, str) and len(stamp) <= 40 else None
+    return {'typical_low': low, 'typical_high': high,
+            'scale_max': number('scaleMax', required=False), 'datum': number('datum', required=False),
+            'max_on_record': record_value, 'max_on_record_at': record_time}
+
+
+def store_scale(db, gauge, scale, checked_at, result='ok'):
+    scale = scale or {}
+    db.execute("""INSERT INTO station_scales VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT (measure) DO UPDATE SET checked_at=excluded.checked_at, result=excluded.result,
+                  typical_low=excluded.typical_low, typical_high=excluded.typical_high,
+                  scale_max=excluded.scale_max, datum=excluded.datum,
+                  max_on_record=excluded.max_on_record, max_on_record_at=excluded.max_on_record_at""",
+               (gauge.measure, iso(checked_at), result, scale.get('typical_low'), scale.get('typical_high'),
+                scale.get('scale_max'), scale.get('datum'),
+                scale.get('max_on_record'), scale.get('max_on_record_at')))
+
+
+def read_scale(db, gauge):
+    row = db.execute('SELECT * FROM station_scales WHERE measure = ?', (gauge.measure,)).fetchone()
+    return dict(row) if row else None
+
+
+def scale_context(level, scale):
+    """Where a reading sits against the station's own published typical range."""
+    if not scale or scale.get('typical_low') is None or scale.get('typical_high') is None:
+        return {'range_status': 'no published range', 'percent_of_typical_range': None}
+    if level is None:
+        return {'range_status': 'no reading', 'percent_of_typical_range': None}
+    low, high = scale['typical_low'], scale['typical_high']
+    if level < low:
+        status = 'below typical range'
+    elif level > high:
+        status = 'above typical range'
+    else:
+        status = 'within typical range'
+    return {'range_status': status,
+            'percent_of_typical_range': round((level - low) / (high - low) * 100, 1)}
+
+
+def load_scales(path):
+    """Read a separately captured stage-scale file into the shape the dashboard uses."""
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    with closing(connection(':memory:')) as db:
+        with db:
+            for gauge in GAUGES:
+                section = payload['stations'][gauge.measure]
+                if section['source'] != gauge.station:
+                    raise ValueError('scale source does not match the gauge')
+                store_scale(db, gauge, section['scale'], utc(payload['captured_at']))
+        return {gauge.measure: read_scale(db, gauge) for gauge in GAUGES}
+
+
 def refresh(db, getter=fetch, clock=None):
     clock = clock or (lambda: datetime.now(timezone.utc))
 
     def pull(gauge):
         try:
-            data = getter(gauge.source)
-            rows, skipped = parse_readings(data, gauge, clock())
-            return gauge, rows, skipped, 'ok' if rows else 'no valid readings'
+            rows, skipped = parse_readings(getter(gauge.source), gauge, clock())
+            readings = 'ok' if rows else 'no valid readings'
         except (OSError, ValueError) as exc:
-            return gauge, [], 0, f'feed error ({type(exc).__name__})'
+            rows, skipped, readings = [], 0, f'feed error ({type(exc).__name__})'
+        try:
+            scale, scale_result = parse_scale(getter(gauge.station), gauge), 'ok'
+        except (OSError, ValueError) as exc:
+            scale, scale_result = None, f'scale error ({type(exc).__name__})'
+        return gauge, rows, skipped, readings, scale, scale_result
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(pull, GAUGES))
     checked_at = clock()
     with db:
-        for gauge, rows, skipped, result in results:
-            store(db, gauge, rows, skipped, checked_at, result)
-    return [(gauge.name, len(rows), skipped, result) for gauge, rows, skipped, result in results]
+        for gauge, rows, skipped, readings, scale, scale_result in results:
+            store(db, gauge, rows, skipped, checked_at, readings)
+            store_scale(db, gauge, scale if scale is not None else read_scale(db, gauge),
+                        checked_at, scale_result)
+    return [(gauge.name, len(rows), skipped, readings, scale_result)
+            for gauge, rows, skipped, readings, _, scale_result in results]
 
 
 def snapshot(path):
@@ -205,9 +309,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with closing(connection(args.db)) as db:
         states = refresh(db)
-    for name, count, skipped, status in states:
-        print(f'{name}: {status}, {count} valid, {skipped} skipped')
-    return int(any(status != 'ok' for _, _, _, status in states))
+    for name, count, skipped, readings, scale in states:
+        print(f'{name}: readings {readings}, {count} valid, {skipped} skipped; stage scale {scale}')
+    return int(any(readings != 'ok' for _, _, _, readings, _ in states))
 
 
 if __name__ == '__main__':
