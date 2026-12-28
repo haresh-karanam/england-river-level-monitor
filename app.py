@@ -70,13 +70,25 @@ if rows:
                  alt.Tooltip('level_mASD:Q', title='Stage (mASD)', format='.3f')],
     ).properties(height=300)
     scale = scales.get(gauge.measure)
+    levels = [point['level_mASD'] for point in points]
+    note = band_note = ''
     if scale and scale.get('typical_low') is not None:
-        band = alt.Chart(alt.Data(values=[{'low': scale['typical_low'], 'high': scale['typical_high']}])
-                         ).mark_rect(color='#f0a202', opacity=0.18).encode(
-            y=alt.Y('low:Q'), y2='high:Q')
-        chart = band + chart
+        low, high = scale['typical_low'], scale['typical_high']
+        latest = levels[-1]
+        if latest < low:
+            note = f' Typical range for this gauge is {low:.3f} to {high:.3f} mASD; the latest reading is {low - latest:.3f} m below it.'
+        elif latest > high:
+            note = f' Typical range for this gauge is {low:.3f} to {high:.3f} mASD; the latest reading is {latest - high:.3f} m above it.'
+        else:
+            note = f' Typical range for this gauge is {low:.3f} to {high:.3f} mASD; the latest reading is inside it.'
+        if low <= max(levels) and high >= min(levels):
+            band = alt.Chart(alt.Data(values=[{'low': low, 'high': high}])
+                             ).mark_rect(color='#f0a202', opacity=0.18).encode(
+                y=alt.Y('low:Q'), y2='high:Q')
+            chart = band + chart
+            band_note = ' The shaded band is the station’s published typical range, not a flood warning threshold.'
     st.altair_chart(chart, width='stretch')
-    st.caption(f'{len(rows)} readings in this window. The line breaks where a 15-minute reading is missing. Heights are relative to this gauge’s local datum. The shaded band is the station’s published typical range, not a flood warning threshold.')
+    st.caption(f'{len(rows)} readings in this window. The line breaks where a 15-minute reading is missing. Heights are relative to this gauge’s local datum.' + band_note + note)
     st.download_button('Download readings CSV', data=r.series_csv(gauge, rows),
                        file_name=f'{gauge.reference}-{hours}h.csv', mime='text/csv')
 else:
