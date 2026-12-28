@@ -46,7 +46,9 @@ def open_cache(path: Path) -> sqlite3.Connection:
     return db
 
 
-def gauge_payload(gauge: r.Gauge, status: dict) -> dict:
+def gauge_payload(gauge: r.Gauge, status: dict, scale: dict | None = None) -> dict:
+    context = r.scale_context(status['Level (mASD)'], scale)
+    published = bool(scale) and scale.get('typical_low') is not None and scale.get('typical_high') is not None
     return {
         'station_reference': gauge.reference,
         'name': gauge.name,
@@ -59,6 +61,13 @@ def gauge_payload(gauge: r.Gauge, status: dict) -> dict:
         'feed_checked_utc': status['Last check UTC'],
         'feed_check': status['Feed check'],
         'rows_skipped': status['Rows skipped'],
+        'typical_range_masd': [scale['typical_low'], scale['typical_high']] if published else None,
+        'range_status': context['range_status'],
+        'percent_of_typical_range': context['percent_of_typical_range'],
+        'max_on_record_masd': scale.get('max_on_record') if scale else None,
+        'max_on_record_at': scale.get('max_on_record_at') if scale else None,
+        'scale_checked_utc': scale.get('checked_at') if scale else None,
+        'scale_result': scale.get('result') if scale else 'not fetched',
         'source': gauge.source,
     }
 
@@ -76,7 +85,7 @@ def create_app(db_path: Path | None = None, clock=None) -> FastAPI:
 
     def statuses(as_of: datetime):
         with open_cache(cache) as db:
-            return r.report(db, as_of)
+            return r.report(db, as_of), {g.measure: r.read_scale(db, g) for g in r.GAUGES}
 
     def gauge_or_404(reference: str) -> r.Gauge:
         gauge = BY_REFERENCE.get(reference)
@@ -103,21 +112,23 @@ def create_app(db_path: Path | None = None, clock=None) -> FastAPI:
         """Latest reading and feed result for every configured gauge."""
         as_of = now()
         try:
-            rows = statuses(as_of)
+            rows, scales = statuses(as_of)
         except CacheUnavailable as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        return {'as_of_utc': r.iso(as_of), 'gauges': [gauge_payload(g, s) for g, s in zip(r.GAUGES, rows)]}
+        return {'as_of_utc': r.iso(as_of),
+                'gauges': [gauge_payload(g, s, scales[g.measure]) for g, s in zip(r.GAUGES, rows)]}
 
     @app.get('/gauges/{reference}')
     def gauge(reference: str):
         gauge_or_404(reference)
         as_of = now()
         try:
-            rows = statuses(as_of)
+            rows, scales = statuses(as_of)
         except CacheUnavailable as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        gauge = BY_REFERENCE[reference]
         status = next(s for g, s in zip(r.GAUGES, rows) if g.reference == reference)
-        return gauge_payload(BY_REFERENCE[reference], status)
+        return gauge_payload(gauge, status, scales[gauge.measure])
 
     @app.get('/gauges/{reference}/readings')
     def readings(reference: str, hours: int = HOURS):
