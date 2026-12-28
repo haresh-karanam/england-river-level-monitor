@@ -8,6 +8,14 @@ NOW = r.utc('2026-12-25T01:45:00Z')
 GAUGE = r.GAUGES[0]
 
 
+def station_payload(gauge=GAUGE, low=0.1, high=0.5, record=1.0):
+    return {'items': {'stationReference': gauge.reference,
+                      'measures': [{'@id': f'{r.ROOT}/id/measures/{gauge.measure}'}],
+                      'stageScale': {'datum': 10.0, 'scaleMax': 2.0, 'typicalRangeLow': low,
+                                     'typicalRangeHigh': high,
+                                     'maxOnRecord': {'value': record, 'dateTime': '2024-11-27T01:30:00'}}}}
+
+
 def row(gauge=GAUGE, stamp='2026-12-25T01:30:00Z', value=1.468):
     return {'measure': f'{r.ROOT}/id/measures/{gauge.measure}', 'dateTime': stamp, 'value': value}
 
@@ -69,7 +77,9 @@ class StorageTests(unittest.TestCase):
         def getter(url):
             if url == GAUGE.source:
                 raise OSError('unavailable')
-            gauge = next(g for g in r.GAUGES if url == g.source)
+            gauge = next(g for g in r.GAUGES if url in (g.source, g.station))
+            if url == gauge.station:
+                return station_payload(gauge)
             return {'items': [row(gauge)]}
 
         status = r.refresh(self.db, getter, lambda: NOW)
